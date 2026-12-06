@@ -68,7 +68,7 @@ class Run:
         receipt = json.loads((root / 'launch.json').read_text(encoding='utf-8-sig'))
         started = parse_utc(receipt.get('startUtc'))
         minutes = receipt.get('boundedMinutes')
-        deadline = started + timedelta(minutes=minutes) if started and type(minutes) is int else None
+        deadline = started + timedelta(minutes=minutes) if started and type(minutes) is int and minutes > 0 else None
         return cls(root, receipt, started, deadline)
 
     def identities(self, role=None):
@@ -87,7 +87,7 @@ class StartRequest:
     save: str
     character: str = model.ORIGINAL_CHARACTER
     loadout: dict = field(default_factory=dict)
-    minutes: int = 60
+    minutes: int = 0  # 0 = no time limit
     allowance: bool = False
 
 

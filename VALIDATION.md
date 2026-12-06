@@ -1,6 +1,6 @@
-# Candidate 37 checks
+# Candidate 38 checks
 
-ZIP: `D1Alpha-c37.zip`, 7565 entries, SHA256 `68283858f02008182fb6648b94673e19024f71c72b4347eb9231e9d9535641ae`.
+ZIP: `D1Alpha-c38.zip`, 7565 entries, SHA256 `4f4bd0d65c190fcda73ba0f82515b52503c65cd2b4dd96fa3c49e11cfab0a773`.
 
 The ZIP was extracted into a new folder outside the development workspace and
 installed from the untouched original prototype RAR with only the bundled tools

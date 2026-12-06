@@ -4,7 +4,8 @@ param(
     [string]$CandidateRoot = (Join-Path $PSScriptRoot '../../runtime/candidate-community-r576-20260921'),
     [string]$RunName = ('r576-community-' + (Get-Date -Format yyyyMMdd-HHmmss)),
     [string]$RunRoot,
-    [ValidateRange(1,120)][int]$BoundedMinutes = 60,
+    # 0 = no time limit; the guard still stops the servers when the game closes.
+    [ValidateRange(0,1440)][int]$BoundedMinutes = 0,
     [ValidateSet('hunter-arc','hunter-ghost','warlock-nova','warlock-radiance','titan-arc','e3-18','e3-19','e3-20','e3-21','e3-22','e3-23','e3-24','e3-25')][string]$Character = 'hunter-arc',
     [switch]$SandboxAllowance,
     [string]$Loadout = '{}',

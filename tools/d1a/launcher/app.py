@@ -16,7 +16,7 @@ PAGES = (('play', 'Play'), ('settings', 'Settings'), ('setup', 'Setup'), ('help'
 KEEP = 'Keep saved weapon'
 ASK = 'Ask when the game starts'
 SLOTS = ((7, 'Primary'), (8, 'Special'), (9, 'Heavy'))
-LIMITS = {30: '30 minutes', 60: '1 hour', 120: '2 hours'}
+LIMITS = {0: 'No limit', 30: '30 minutes', 60: '1 hour', 120: '2 hours'}
 SCALES = {1: '1× (fastest)', 2: '2×', 3: '3× (needs a fast GPU)'}
 VISUAL_CHOICES = {
     'anisotropic_override': ('Texture filtering', 'Sharper textures at an angle.', {
@@ -71,7 +71,8 @@ class App(tk.Tk):
         self.loading_draft = False
         self.e3_saves = {f'Test character {save.subtitle}': save.id for save in model.SAVES if save.glyph == E3}
         self.save_id = self.prefs.get('save') if self.prefs.get('save') in model.SAVE_IDS else 'hunter-arc'
-        self.minutes = self.prefs.get('minutes') if self.prefs.get('minutes') in LIMITS else 60
+        # New key: earlier versions saved a forced 1-hour default under 'minutes'.
+        self.minutes = self.prefs.get('sessionMinutes') if self.prefs.get('sessionMinutes') in LIMITS else 0
         self.allowance = self.prefs.get('allowance') is True
 
         self.columnconfigure(1, weight=1)
@@ -198,7 +199,8 @@ class App(tk.Tk):
         if remaining is not None:
             detail = f'{format_remaining(remaining)} left in this session'
         elif self.session.state in (State.READY, State.FAILED):
-            detail = f'Session limit {LIMITS[self.minutes]}' + (' · test currency on' if self.allowance else '')
+            limit = f'Session limit {LIMITS[self.minutes]}' if self.minutes else 'No session limit'
+            detail = limit + (' · test currency on' if self.allowance else '')
         else:
             detail = ''
         self.status_detail.configure(text=detail)
@@ -581,7 +583,7 @@ class App(tk.Tk):
         audio = group(general, 'Audio')
         check(audio, 'Mute game audio', '', self.flags['mute'])
         session = group(general, 'Session')
-        self.limit_box = choice(session, 'Session length', 'The game and local servers stop after this time.', list(LIMITS.values()))
+        self.limit_box = choice(session, 'Session length', 'Optionally stop the game and local servers after a set time.', list(LIMITS.values()))
         check(session, 'Test currency', 'Gives vendor currency for testing. Changes the selected save.', self.allowance_var)
         self.signin_box = choice(session, 'Sign-in profile', 'Sign in automatically so the game skips the profile prompt.', [ASK])
 
@@ -721,7 +723,7 @@ class App(tk.Tk):
             self.settings_status.configure(text=str(exc), fg=ui.RED)
             return
         self.minutes, self.allowance = self.session_draft()
-        self.remember(minutes=self.minutes, allowance=self.allowance)
+        self.remember(sessionMinutes=self.minutes, allowance=self.allowance)
         self.settings_status.configure(text='Saved', fg=ui.GREEN)
         self.reload_config()
         self.refresh_form()

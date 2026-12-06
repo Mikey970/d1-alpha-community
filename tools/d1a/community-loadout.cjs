@@ -26,8 +26,9 @@ const roster = store.ids().map(id => {
     ? `${['Titan','Hunter','Warlock'][creation.identity.classIndex]} · ${['Human','Awoken','Exo'][creation.identity.race]} · ${id.toString(16).slice(-4)}`
     : 'Original character'};
 });
-withCharacter(store.context(BigInt(`0x${characterId}`)), () => {
-const profile = store.context(BigInt(`0x${characterId}`)).environment.D1A_EQUIPMENT_PROFILE;
+const context = store.context(BigInt(`0x${characterId}`));
+withCharacter(context, () => {
+const profile = context.environment.D1A_EQUIPMENT_PROFILE;
 const loadout = require(path.join(candidate,'server-dist/bungie-access-protocol/rsat/mocks/loadout.js'));
 const labels = {1:'Auto Rifle',5:'Pulse Rifle',9:'Scout Rifle',10:'Shotgun',11:'Fusion Rifle',12:'Hand Cannon',13:'Sniper Rifle',14:'Machine Gun',15:'Rocket Launcher',26:'Prototype SMG'};
 const items = [...loadout.characterItemDefinitions().filter(item=>[7,8,9].includes(item.slot)).map(item=>({...item,soid:loadout.itemSoidForSlot(item.slot)})),

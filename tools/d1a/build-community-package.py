@@ -26,10 +26,43 @@ def copy(source, destination):
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, destination)
 
+# The backend runs compiled JavaScript; type declarations, TypeScript sources and source maps in its
+# dependencies are never loaded, and their long names push paths toward the Windows 260-character limit.
+NODE_DEV_FILES = ('*.d.ts', '*.d.mts', '*.d.cts', '*.ts', '*.mts', '*.cts', '*.map', '*.tsbuildinfo')
+# Leaves about 60 characters for the folder players extract into (Windows paths stop at 259).
+MAX_PACKAGE_PATH = 200
+
+
 def tree(source, destination, exclude=()):
     shutil.copytree(source, destination, ignore=shutil.ignore_patterns('__pycache__', '*.pyc', *exclude))
 
-def build(out, pwsh, python, backend_source, text_clean_source, emulator=None, vc_runtime=None):
+
+def write_portable_config(prior, candidate):
+    name = 'xenia-canary-netplay.config.toml'
+    config = (prior / name).read_text(encoding='utf-8-sig')
+    config = re.sub(r'(?m)^(logged_profile_slot_[0-3]_xuid\s*=)\s*"[^"]*"', r'\1 ""', config)
+    config = re.sub(r'(?m)^(host_(?:input_state|screenshot_request)_file\s*=)\s*"[^"]*"', r'\1 ""', config)
+    config = re.sub(r'(?m)^\[D1 Alpha\](?=\r?$)', '["D1 Alpha"]', config)
+    portable_settings = {
+        'network_guid': '', 'api_list': '127.0.0.1:36000/',
+        'window_size_x': 1280, 'window_size_y': 720,
+        'anisotropic_override': 5,
+        'postprocess_antialiasing': 'fxaa',
+        'postprocess_scaling_and_sharpening': 'cas',
+        'postprocess_ffx_cas_additional_sharpness': 0.3,
+        'texture_cache_memory_limit_soft': 768,
+        'texture_cache_memory_limit_hard': 1536,
+        'texture_cache_memory_limit_render_to_texture': 64,
+    }
+    for key, value in portable_settings.items():
+        config, count = re.subn(r'(?m)^(' + key + r'[ \t]*=[ \t]*)(?:"[^"\n]*"|[^\s#]+)',
+                                lambda match: match[1] + json.dumps(value), config)
+        if count != 1:
+            raise ValueError(f'Missing or duplicate emulator setting: {key}')
+    (candidate / name).write_text(config, encoding='utf-8')
+
+
+def build(out, candidate_number, pwsh, python, backend_source, text_clean_source, emulator=None, vc_runtime=None):
     source = backend_source.resolve()
     text_clean_source = text_clean_source.resolve()
     prior = ROOT / REL
@@ -55,11 +88,24 @@ def build(out, pwsh, python, backend_source, text_clean_source, emulator=None, v
     out.mkdir(parents=True)
     candidate = out / REL
     candidate.mkdir(parents=True)
-    for name in ('community-setup.py', 'community-launcher.pyw', 'community-settings.py', 'community-preflight.ps1', 'community-runtime.ps1', 'community-process.ps1', 'community-config.ps1',
+    for name in ('community-setup.py', 'community-launcher.pyw', 'community-preflight.ps1', 'community-runtime.ps1', 'community-process.ps1', 'community-config.ps1',
                  'community-guard.ps1', 'community-node-runner.cjs', 'community-loadout.cjs', 'prepare-director-profile.ps1'):
         copy(ROOT / 'tools/d1a' / name, out / 'tools/d1a' / name)
-    copy(ROOT / 'Launch Community Candidate.cmd', out / 'Launch Community Candidate.cmd')
-    (out / 'Setup.cmd').write_text('@echo off\r\n"%~dp0runtimes\\python\\python.exe" -I "%~dp0tools\\d1a\\community-setup.py"\r\nif errorlevel 1 pause\r\n')
+    for name in ('__init__.py', 'app.py', 'config.py', 'model.py', 'session.py', 'ui.py'):
+        copy(ROOT / 'tools/d1a/launcher' / name, out / 'tools/d1a/launcher' / name)
+    # Players get only the bundled runtimes; the workspace's own launcher also falls back to a system Python.
+    (out / 'Setup.cmd').write_text(
+        '@echo off\r\n'
+        '"%~dp0runtimes\\python\\python.exe" -I "%~dp0tools\\d1a\\community-setup.py"\r\n'
+        'if errorlevel 1 pause\r\n', newline='')
+    (out / 'Play D1 Alpha.cmd').write_text(
+        '@echo off\r\n'
+        'if not exist "%~dp0runtimes\\python\\pythonw.exe" (\r\n'
+        '    echo The bundled Python is missing. Extract a fresh copy of the package.\r\n'
+        '    pause\r\n'
+        '    exit /b 1\r\n'
+        ')\r\n'
+        'start "" "%~dp0runtimes\\python\\pythonw.exe" -I "%~dp0tools\\d1a\\community-launcher.pyw"\r\n', newline='')
     tree(prior / 'api', candidate / 'api')
     # Compile the source included below. Reusing a candidate's old server-dist
     # can silently package binaries that do not match the shipped source.
@@ -142,18 +188,7 @@ def build(out, pwsh, python, backend_source, text_clean_source, emulator=None, v
                 'Tested toolchain: MSVC14.50.35717. See audit.json for the exact binary and limited gameplay checks.\n'
                 'Byte-for-byte rebuild identity and full gameplay acceptance are not claimed.\n')
     copy(prior / 'storage/patches/41560907-destiny-36735.patch.toml', candidate / 'storage/patches/41560907-destiny-36735.patch.toml')
-    config = (prior / 'xenia-canary-netplay.config.toml').read_text()
-    config = re.sub(r'(?m)^(logged_profile_slot_[0-3]_xuid\s*=)\s*"[^"]*"', r'\1 ""', config)
-    config = re.sub(r'(?m)^(host_(?:input_state|screenshot_request)_file\s*=)\s*"[^"]*"', r'\1 ""', config)
-    config = re.sub(r'(?m)^\[D1 Alpha\](?=\r?$)', '["D1 Alpha"]', config)
-    portable_settings = {'network_guid': '""', 'api_list': '"127.0.0.1:36000/"',
-                         'window_size_x': '1280', 'window_size_y': '720'}
-    for key, value in portable_settings.items():
-        config, count = re.subn(r'(?m)^(' + key + r'\s*=)\s*(?:"[^"]*"|\d+)',
-                                lambda match: match[1] + ' ' + value, config)
-        if count != 1:
-            raise ValueError(f'Missing or duplicate emulator setting: {key}')
-    (candidate / 'xenia-canary-netplay.config.toml').write_text(config)
+    write_portable_config(prior, candidate)
     for name in ('package.json', 'package-lock.json'):
         copy(source / name, candidate / name)
     lock = json.loads((source / 'package-lock.json').read_text())
@@ -168,7 +203,7 @@ def build(out, pwsh, python, backend_source, text_clean_source, emulator=None, v
             raise ValueError(f'Missing locked dependency: {name}')
         target = candidate / name
         if not target.exists():
-            tree(dependency, target)
+            tree(dependency, target, NODE_DEV_FILES)
         licenses.append({'path': name, 'version': metadata.get('version'), 'license': metadata.get('license'),
                          'integrity': metadata.get('integrity'), 'resolved': metadata.get('resolved')})
     # Generated Prisma files are separate from npm's package graph.
@@ -226,18 +261,45 @@ def build(out, pwsh, python, backend_source, text_clean_source, emulator=None, v
     # Derive deltas against the actual unchanged download, not that extraction.
     with tempfile.TemporaryDirectory(prefix='d1a-base-') as temporary:
         build_game_import(out, original, game, paths, base_import, Path(temporary), clean_package)
-    # Research metadata contains local source paths; strip the author's workspace from the shipped copy.
-    for path in [*candidate.rglob('*.json'), *(out / 'source/backend/src').rglob('*.json')]:
+    # Research metadata and the generated Prisma client record local source paths. Prisma only keeps
+    # them as metadata (it resolves its own files from __dirname), so strip the author's workspace.
+    escaped = str(ROOT).replace('\\', '\\\\')
+    for path in [*candidate.rglob('*.json'), *(out / 'source/backend/src').rglob('*.json'),
+                 *(candidate / 'node_modules/.prisma').rglob('*.js')]:
         text = path.read_text(encoding='utf-8-sig')
-        if str(ROOT).replace(chr(92), chr(92) * 2) in text:
-            text = text.replace(str(ROOT).replace('\\', '\\\\'), '<workspace>')
-            path.write_text(text, encoding='utf-8')
+        if escaped in text:
+            path.write_text(text.replace(escaped, '<workspace>'), encoding='utf-8')
     copy(ROOT / 'restoration/COMMUNITY-PACKAGE-STATUS.md', out / 'RELEASE-STATUS.md')
     copy(ROOT / 'restoration/COMMUNITY-README.md', out / 'README.txt')
+    (out / 'release.json').write_text(json.dumps({'version': 'r576', 'candidate': candidate_number}))
+    assert_no_personal_paths(out)
     files = [{'path': p.relative_to(out).as_posix(), 'bytes': p.stat().st_size, 'sha256': sha(p)} for p in sorted(out.rglob('*')) if p.is_file()]
+    longest = max(files, key=lambda row: len(row['path']))['path']
+    if len(longest) > MAX_PACKAGE_PATH:
+        raise ValueError(f'Package path is {len(longest)} characters (limit {MAX_PACKAGE_PATH}); players could not '
+                         f'extract it under a normal user folder: {longest}')
     (out / 'package-manifest.json').write_text(json.dumps({'schema': 1, 'version': 'r576', 'releaseReady': False,
         'mutableAfterInstall': [(REL / 'xenia-canary-netplay.config.toml').as_posix()], 'files': files}, indent=2))
     print(f'Built portable folder: {out}; {len(files)} files. Create ZIP only after installation checks.', flush=True)
+
+
+TEXT_SUFFIXES = {'.json', '.js', '.cjs', '.mjs', '.ts', '.map', '.md', '.txt', '.toml', '.ps1', '.py', '.pyw', '.cmd', '.prisma'}
+
+
+def assert_no_personal_paths(out):
+    """Fail the build if a shipped text file names this PC's user folder or the build workspace."""
+    needles = set()
+    for folder in (ROOT, Path.home()):
+        needles |= {str(folder), str(folder).replace('\\', '\\\\'), folder.as_posix()}
+    needles = [needle.casefold() for needle in needles]
+    leaks = []
+    for path in out.rglob('*'):
+        if path.is_file() and path.suffix.lower() in TEXT_SUFFIXES:
+            text = path.read_bytes().decode('utf-8', errors='ignore').casefold()
+            if any(needle in text for needle in needles):
+                leaks.append(path.relative_to(out).as_posix())
+    if leaks:
+        raise ValueError('Personal paths in package files: ' + ', '.join(sorted(leaks)[:20]))
 
 
 def build_game_import(out, original, game, paths, base_import, clean_inputs, clean_package):
@@ -303,6 +365,7 @@ def archive(out):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--candidate', type=int, help='Candidate number shown in the launcher.')
     parser.add_argument('--powershell', type=Path)
     parser.add_argument('--archive-only', action='store_true')
     parser.add_argument('--python', type=Path, default=Path(sys.executable).parent)
@@ -314,6 +377,8 @@ if __name__ == '__main__':
     if args.archive_only:
         archive(args.output.resolve())
     elif args.powershell and args.backend_source and args.text_clean_source:
-        build(args.output, args.powershell, args.python, args.backend_source, args.text_clean_source, args.emulator, args.vc_runtime)
+        if args.candidate is None:
+            parser.error('--candidate is required when building a new folder')
+        build(args.output, args.candidate, args.powershell, args.python, args.backend_source, args.text_clean_source, args.emulator, args.vc_runtime)
     else:
         parser.error('--powershell, --backend-source and --text-clean-source are required when building a new folder')

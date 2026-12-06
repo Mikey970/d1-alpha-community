@@ -35,7 +35,30 @@ function Write-CommunityReceipt([string]$Path, $Value) {
     [IO.File]::Move($temporary, $Path, $true)
 }
 
+function Lock-CommunityRun([string]$RunRoot) {
+    # The launcher and the guard can both stop a run (the guard sees the game exit during a Stop).
+    # Only one stops it; the other waits here and then finds stop.json.
+    $path = Join-Path $RunRoot 'stop.lock'
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        try { return [IO.File]::Open($path, 'OpenOrCreate', 'ReadWrite', 'None') }
+        catch [IO.IOException] {
+            if ($clock.Elapsed.TotalSeconds -ge 30) { throw 'Another Stop for this run did not finish within 30 seconds' }
+            Start-Sleep -Milliseconds 100
+        }
+    }
+}
+
 function Stop-CommunityRun([string]$RunRoot, [string]$Reason = 'requested stop') {
+    $lock = Lock-CommunityRun $RunRoot
+    try {
+        $stopPath = Join-Path $RunRoot 'stop.json'
+        if (Test-Path -LiteralPath $stopPath) { return (Get-Content -LiteralPath $stopPath -Raw | ConvertFrom-Json).outcomes }
+        Stop-CommunityProcesses $RunRoot $Reason
+    } finally { $lock.Dispose() }
+}
+
+function Stop-CommunityProcesses([string]$RunRoot, [string]$Reason) {
     $receiptPath = Join-Path $RunRoot 'launch.json'
     $receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
     if ($receipt.schema -ne 1 -or $receipt.owner -ne 'd1a-community') { throw 'Not a community run receipt' }
@@ -44,9 +67,6 @@ function Stop-CommunityRun([string]$RunRoot, [string]$Reason = 'requested stop')
     $outcomes = foreach ($target in ($targets | Sort-Object role -Descending)) {
         $actual = Get-CimInstance Win32_Process -Filter "ProcessId=$([int]$target.ProcessId)"
         if (!$actual) { @{pid=$target.ProcessId; result='already exited'}; continue }
-        if (!(Test-CommunityProcessIdentity $target)) {
-            @{pid=$target.ProcessId; result='identity changed; preserved'}; continue
-        }
         $process = $null
         try {
             $process = Get-Process -Id $target.ProcessId -ErrorAction Stop

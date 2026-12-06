@@ -1,17 +1,53 @@
-# d1 alpha community
+# D1 Alpha Community
 
-everything is included except the base game download. no extra emulator, server or runtime installs.
+Play the December 2013 Destiny pre-alpha offline on Windows, using a custom
+build of the Xenia Canary emulator and a local replacement for the original
+game servers.
 
-1. download the package from [Releases](https://github.com/Mikey970/d1-alpha-community/releases) and extract it somewhere you can keep it.
-2. run Setup.cmd and select the original **Destiny (Dec 3, 2013 prototype).rar**. an untouched extracted copy works too.
-3. let setup finish, open the launcher, choose your character and weapons, then hit Play.
+**This is a test build.** Character selection, Orbit, destinations chosen in
+the game's own Director, movement, combat and reloading work on the
+development PC. Complete missions, all dialogue, PvP, multiplayer and other
+hardware are not verified yet.
 
-setup handles extracting the game, applying the included patches, emulator changes, server setup and character profiles. leave the base download unchanged. you don't need to rename files or edit configs.
+## Install
 
-first boot: create your own local profile when Xenia asks. if the game reports Signed Out during first load, use Stop game and Play again. choose destinations in the in-game Director. use Settings in the launcher to change graphics, sound and keyboard controls. an Xbox controller is the easiest option.
+1. Download the latest ZIP from [d1-alpha-releases](https://github.com/Mikey970/d1-alpha-releases/releases)
+   and extract it into a folder with a short path, such as `C:\Games\D1Alpha`
+   (not Program Files or OneDrive).
+2. Run `Setup.cmd` (if SmartScreen appears: **More info → Run anyway**) and select your untouched
+   `Destiny (Dec 3, 2013 prototype).rar`. **The game is not included.**
+3. Run `Play D1 Alpha.cmd`, pick a Guardian and press **Play**.
 
-keyboard: WASD to move, arrows to look, ; to confirm, ' to go back, E to fire, Q to aim, L to reload, P to switch weapons, X for the menu and Z for Ghost. hold P with Ghost open to return to Orbit.
+You need Windows 10/11 x64, an AVX-capable CPU, a DirectX 12 GPU and about
+25 GB free. The emulator, servers, Python, Node, PowerShell and 7-Zip are all
+bundled. An Xbox controller is recommended; keyboard controls are listed in
+the launcher's Help page and in `README.txt`.
 
-needs Windows 10/11 x64, an AVX-capable CPU, a DirectX 12 GPU and around 25 GB free. setup checks the basics. keep your graphics driver up to date.
+## Reporting problems
 
-still a test build. the fresh candidate 32 install passed a bounded native Hunter login, Orbit, Venus Patrol, movement, firing and reload check with the packaged 20 GiB free-space reserve. the run used a new local Xenia profile loaded at boot; the published ZIP was unchanged. full activities, dialogue and match completion remain unverified. saves stay in the install folder; keep your old install when updating.
+Open an issue with:
+
+- what you did and what happened,
+- your CPU, GPU and Windows version,
+- the logs (launcher **Help → Open logs**), zipped.
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `tools/d1a` | Installer, launcher, runtime/process control and the package builder |
+| `source/backend` | Local game server source and npm lockfile |
+| `source/api` | Local API server |
+| `source/emulator` | Xenia source overlays, base patch and build notes |
+| `patches` | Byte patches and manifests that setup applies to your own game copy |
+| `tests` | Installer and package checks |
+
+See [BUILD.md](BUILD.md) to build a package and [VALIDATION.md](VALIDATION.md)
+for what the current release was checked against.
+
+## Legal
+
+Unofficial fan preservation project. Not affiliated with or endorsed by Bungie
+or Activision. Destiny is a trademark of Bungie, Inc. This repository and its
+releases contain no game files; you supply your own copy. Third-party licenses
+are in `licenses/`.

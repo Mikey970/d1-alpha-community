@@ -1,16 +1,19 @@
 """Small regression checks for interrupted imports and immutable archive creation."""
 import gzip
 import hashlib
+import hmac
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import struct
+import subprocess
 import tempfile
 import threading
 import unittest
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 def load(name, filename):
     spec = importlib.util.spec_from_file_location(name, ROOT / 'tools/d1a' / filename)
@@ -20,7 +23,7 @@ def load(name, filename):
 
 setup = load('community_setup', 'community-setup.py')
 builder = load('community_builder', 'build-community-package.py')
-settings = load('community_settings', 'community-settings.py')
+settings = load('launcher_config', 'launcher/config.py')
 sha = lambda data: hashlib.sha256(data).hexdigest()
 
 class PackageChecks(unittest.TestCase):
@@ -43,6 +46,9 @@ class PackageChecks(unittest.TestCase):
         (self.root / 'game-import.json').write_text(json.dumps({'files': files}))
         entries = [{'path': name, 'bytes': (self.root / name).stat().st_size, 'sha256': setup.digest(self.root / name)} for name in ('game-import.json', 'update.gz')]
         (self.root / 'package-manifest.json').write_text(json.dumps({'files': entries}))
+        (setup.CANDIDATE / 'xenia-canary-netplay.config.toml').write_text(
+            '["D1 Alpha"]\nd1a_auto_confirm_single_profile_signin = false # comment\n'
+            '[Profiles]\nlogged_profile_slot_0_xuid = ""\n')
     def tearDown(self):
         self.directory.cleanup()
     def test_cancel_then_resume_without_copying_verified_files(self):
@@ -89,6 +95,72 @@ class PackageChecks(unittest.TestCase):
         self.assertEqual(next(self.root.glob('*.settings.bak')).read_text(), original)
         with self.assertRaisesRegex(ValueError, 'changed while Settings'):
             settings.save_config(path, original, original, {('Display', 'fullscreen'): False})
+
+    def test_preflight_error_is_the_message_not_the_script_line(self):
+        stderr = 'Exception: preflight.ps1:7\n  7 |  throw\n{"error":"Direct3D 12 could not create a device."}\n'
+        self.assertEqual(setup.preflight_error(stderr), 'Direct3D 12 could not create a device.')
+        self.assertEqual(setup.preflight_error('boom\n'), 'The machine check failed: boom')
+
+    def test_builder_rejects_personal_paths(self):
+        (self.root / 'notes.json').write_text(json.dumps({'source': str(Path.home() / 'secret')}))
+        with self.assertRaisesRegex(ValueError, 'Personal paths in package files: notes.json'):
+            builder.assert_no_personal_paths(self.root)
+
+    def test_install_location_rejects_protected_synced_and_long_folders(self):
+        environment = {'ProgramFiles': 'C:\\Program Files', 'OneDrive': 'C:\\Users\\player\\OneDrive', 'SystemRoot': 'C:\\Windows'}
+        with patch.dict(setup.os.environ, environment):
+            self.assertIn('protects', setup.install_location_problem(Path('C:/Program Files/D1Alpha'), 100))
+            self.assertIn('OneDrive', setup.install_location_problem(Path('C:/Users/player/OneDrive/Games/D1Alpha'), 100))
+            self.assertIsNone(setup.install_location_problem(Path('C:/Users/player/OneDriveBackup/D1Alpha'), 100))
+            self.assertIsNone(setup.install_location_problem(Path('C:/Games/D1Alpha'), 194))
+            long_root = Path('C:/Users/player/Downloads/' + 'x' * 40)
+            self.assertIn('too long', setup.install_location_problem(long_root, 194))
+
+    def test_setup_clears_downloaded_mark_before_checking(self):
+        marks = [self.root / f'{name}:Zone.Identifier' for name in ('update.gz', 'package-manifest.json')]
+        for marked in marks:
+            marked.write_text('[ZoneTransfer]\nZoneId=3\n')
+        setup.verify_package(lambda _: None)
+        for marked in marks:
+            with self.assertRaises(FileNotFoundError):
+                marked.read_text()
+        self.assertTrue((self.root / 'update.gz').is_file())
+
+    @unittest.skipUnless(shutil.which('pwsh'), 'PowerShell 7 is not on PATH')
+    def test_runtime_finds_game_ports_in_reserved_ranges(self):
+        netsh = ['Protocol tcp Port Exclusion Ranges', '', 'Start Port    End Port', '----------    --------',
+                 '      1000        1015', '     32001       32001     *', '     50000       50059', '',
+                 '* - Administered port exclusions.']
+        # Load only the parser function; running the runtime script itself would start a check.
+        script = self.root / 'reserved.ps1'
+        script.write_text('param($Runtime, $Netsh)\n'
+                          '$ast = [Management.Automation.Language.Parser]::ParseFile($Runtime, [ref]$null, [ref]$null)\n'
+                          "$found = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Find-ReservedPorts' }, $true)\n"
+                          '. ([scriptblock]::Create($found.Extent.Text))\n'
+                          '$ports = @(36000,1020,1011,32001)\n'
+                          '(Find-ReservedPorts ($Netsh | ConvertFrom-Json)) -join ","\n')
+        result = subprocess.run(['pwsh', '-NoProfile', '-File', str(script), str(ROOT / 'tools/d1a/community-runtime.ps1'), json.dumps(netsh)],
+                                capture_output=True, text=True, check=True)
+        self.assertEqual(result.stdout.strip(), '1011,32001')
+
+    def test_setup_creates_one_signed_in_profile_xenia_can_read(self):
+        setup.create_default_profile(lambda _: None)
+        setup.create_default_profile(lambda _: None)
+        accounts = list((setup.CANDIDATE / 'content').glob('E0*/FFFE07D1/00010000/E0*/Account'))
+        self.assertEqual(len(accounts), 1)
+        xuid = accounts[0].parent.name
+        self.assertRegex(xuid, r'^E0[0-9A-F]{14}$')
+        # Decrypt the way Xenia's ProfileManager::DecryptAccountFile does.
+        data = accounts[0].read_bytes()
+        self.assertEqual(len(data), 0x194)
+        key = hmac.new(setup.ACCOUNT_KEY, data[:16], hashlib.sha1).digest()[:16]
+        plain = setup.rc4(key, data[16:])
+        self.assertEqual(hmac.new(setup.ACCOUNT_KEY, plain, hashlib.sha1).digest()[:16], data[:16])
+        self.assertEqual(plain[16:48].decode('utf-16-be').rstrip('\0'), 'Guardian')
+        self.assertEqual(struct.unpack('>I', plain[8:12])[0], setup.LIVE_ENABLED)
+        config = (setup.CANDIDATE / 'xenia-canary-netplay.config.toml').read_text()
+        self.assertIn(f'logged_profile_slot_0_xuid = "{xuid}"', config)
+        self.assertIn('d1a_auto_confirm_single_profile_signin = true # comment', config)
 
     def test_base_ranges_reject_escape_and_truncation(self):
         with self.assertRaisesRegex(ValueError, 'Unsafe'):

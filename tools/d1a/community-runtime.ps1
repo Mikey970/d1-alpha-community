@@ -53,7 +53,8 @@ function Find-ReservedPorts([string[]]$Lines) {
 
 function Assert-PortsNotReserved {
     # Hyper-V, WSL and Docker reserve TCP port ranges at boot. A reserved port looks free but refuses to bind.
-    $lines = & netsh.exe interface ipv4 show excludedportrange protocol=tcp 2>$null
+    try { $lines = & (Join-Path $env:SystemRoot 'System32\netsh.exe') interface ipv4 show excludedportrange protocol=tcp 2>$null }
+    catch { return }
     if ($LASTEXITCODE) { return }
     $reserved = @(Find-ReservedPorts $lines | Sort-Object -Unique)
     if ($reserved.Count) {

@@ -143,6 +143,17 @@ class PackageChecks(unittest.TestCase):
                                 capture_output=True, text=True, check=True)
         self.assertEqual(result.stdout.strip(), '1011,32001')
 
+    def test_settings_saved_before_install_do_not_fail_the_package_check(self):
+        config = 'candidate/xenia-canary-netplay.config.toml'
+        manifest = json.loads((self.root / 'package-manifest.json').read_text())
+        manifest['files'].append({'path': config, 'bytes': 1, 'sha256': 'packaged'})
+        manifest['mutableAfterInstall'] = [config]
+        (self.root / 'package-manifest.json').write_text(json.dumps(manifest))
+        setup.verify_package(lambda _: None)
+        (self.root / config).write_text('[broken')
+        with self.assertRaisesRegex(ValueError, 'missing or damaged: ' + config):
+            setup.verify_package(lambda _: None)
+
     def test_setup_creates_one_signed_in_profile_xenia_can_read(self):
         setup.create_default_profile(lambda _: None)
         setup.create_default_profile(lambda _: None)

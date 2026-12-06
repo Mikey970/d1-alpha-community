@@ -10,11 +10,13 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import struct
 import subprocess
 import sys
+import tomllib
 import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -72,10 +74,11 @@ def first_mismatch(rows, check, cancel=None, progress=ignore):
     """Run check(row) -> bool across a thread pool; return the first failing row in manifest order."""
     rows = list(rows)
     done = 0
-    with ThreadPoolExecutor(HASH_WORKERS) as pool:
-        def run(row):
-            check_cancel(cancel)
-            return check(row)
+    pool = ThreadPoolExecutor(HASH_WORKERS)
+    def run(row):
+        check_cancel(cancel)
+        return check(row)
+    try:
         # hashlib releases the GIL while hashing, so reads and hashes overlap.
         for row, ok in zip(rows, pool.map(run, rows)):
             done += 1
@@ -83,7 +86,10 @@ def first_mismatch(rows, check, cancel=None, progress=ignore):
                 progress(done, len(rows))
             if not ok:
                 return row
-    return None
+        return None
+    finally:
+        # Stop at the first bad file instead of hashing the rest of the queue.
+        pool.shutdown(cancel_futures=True)
 
 
 def install_location_problem(root, longest_path):
@@ -123,8 +129,15 @@ def verify_package(report=print, cancel=None, progress=ignore):
     manifest = json.loads((ROOT / 'package-manifest.json').read_text())
     prepare_location(manifest)
     report('Checking package files...')
-    installed = (ROOT / 'installation.json').is_file()
-    mutable = set(manifest.get('mutableAfterInstall', [])) if installed else set()
+    # The emulator config changes whenever the player saves Settings, even before installing,
+    # so it is checked for readability rather than against its packaged hash.
+    mutable = set(manifest.get('mutableAfterInstall', []))
+    for relative in mutable:
+        try:
+            tomllib.loads(re.sub(r'(?m)^\[D1 Alpha\](?=\r?$)', '["D1 Alpha"]',
+                                 safe_child(ROOT, relative).read_text(encoding='utf-8-sig')))
+        except (OSError, ValueError) as error:
+            raise ValueError(f'Package is missing or damaged: {relative}. Extract a fresh copy of the ZIP.') from error
     rows = [row for row in manifest['files'] if row['path'] not in mutable]
 
     def intact(row):
@@ -389,16 +402,19 @@ def create_default_profile(report=print, gamertag='Guardian'):
                                 for folder in content.iterdir() if folder.name.startswith('E0')):
         return
     xuid = 'E000' + secrets.token_hex(6).upper()
-    home = content / xuid / 'FFFE07D1/00010000' / xuid
-    home.mkdir(parents=True)
-    (home / 'Account').write_bytes(encrypt_account(gamertag, (0x9 << 48) + secrets.randbelow(1 << 31)))
     spec = importlib.util.spec_from_file_location('launcher_config', Path(__file__).with_name('launcher') / 'config.py')
     config = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(config)
     path = CANDIDATE / 'xenia-canary-netplay.config.toml'
     original, text, _ = config.read_config(path)
+    # Config first: if writing the Account fails, the next run finds no profile and starts over.
     config.save_config(path, original, text, {('Profiles', 'logged_profile_slot_0_xuid'): xuid,
                                               (config.SIGNIN_SECTION, 'd1a_auto_confirm_single_profile_signin'): True})
+    home = content / xuid / 'FFFE07D1/00010000' / xuid
+    home.mkdir(parents=True)
+    temporary = home / 'Account.tmp'
+    temporary.write_bytes(encrypt_account(gamertag, (0x9 << 48) + secrets.randbelow(1 << 31)))
+    os.replace(temporary, home / 'Account')
     report(f'Created the local profile "{gamertag}" and set it to sign in automatically.')
 
 
